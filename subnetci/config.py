@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import tomllib
 from dataclasses import dataclass, field
@@ -38,6 +39,27 @@ class ConfigError(ValueError):
     pass
 
 
+_ENV_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def expand_env(value: str, environ: dict[str, str] | None = None) -> str:
+    """Replace ``${VAR}`` / ``${VAR:-default}`` with environment values, so a config can point at a subnet checkout
+    or its virtualenv without hard-coding paths. Bare ``$VAR`` is left alone. Braces in the substituted value are
+    doubled because the result still goes through the ``{placeholder}`` formatter."""
+    env = os.environ if environ is None else environ
+
+    def sub(m: re.Match) -> str:
+        name, default = m.group(1), m.group(2)
+        val = env.get(name)
+        if val is None or val == "":
+            if default is None:
+                raise ConfigError(f"environment variable {name} is not set (referenced as ${{{name}}})")
+            val = default
+        return val.replace("{", "{{").replace("}", "}}")
+
+    return _ENV_REF.sub(sub, value)
+
+
 @dataclass
 class NeuronSpec:
     name: str
@@ -48,6 +70,7 @@ class NeuronSpec:
     env: dict[str, str] = field(default_factory=dict)
     cwd: str | None = None
     start_delay_s: float = 0.0
+    python: str | None = None          # interpreter for {python}; e.g. a subnet's own venv pinned to an older SDK
 
 
 @dataclass
@@ -63,6 +86,7 @@ class Config:
     warmup_s: float = 20.0
     timeout_s: float = 900.0
     workdir: Path = Path(".subnetci")
+    python: str | None = None           # default interpreter for {python} (else the one running SubnetCI)
     neurons: list[NeuronSpec] = field(default_factory=list)
     invariants: dict[str, Any] = field(default_factory=dict)
 
@@ -118,6 +142,7 @@ def parse(data: dict[str, Any], path: Path) -> Config:
         warmup_s=float(run.get("warmup_s", 20)),
         timeout_s=float(run.get("timeout_s", 900)),
         workdir=Path(run.get("workdir", ".subnetci")),
+        python=run.get("python") or None,
         invariants=dict(data.get("invariants", {})),
     )
     seen = set()
@@ -144,6 +169,7 @@ def parse(data: dict[str, Any], path: Path) -> Config:
             env={str(k): str(v) for k, v in raw.get("env", {}).items()},
             cwd=raw.get("cwd"),
             start_delay_s=float(raw.get("start_delay_s", 0.0)),
+            python=raw.get("python") or None,
         ))
     if not cfg.neurons:
         raise ConfigError("at least one [[neuron]] is required")

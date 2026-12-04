@@ -1,0 +1,47 @@
+# The archived official subnet template (RaoFoundation/bittensor-subnet-template, Axon/Dendrite stack), unmodified,
+# run from its own virtualenv with bittensor 10. See README.md in this directory for the setup.
+#   TEMPLATE_DIR=/path/to/bittensor-subnet-template TEMPLATE_PYTHON=/path/to/venv/bin/python subnetci run
+
+[chain]
+image = "ghcr.io/raofoundation/subtensor-localnet:mainnet"
+port = 9944
+
+[run]
+epochs = 6
+warmup_epochs = 3
+warmup_s = 30
+timeout_s = 900
+python = "${TEMPLATE_PYTHON}"    # the template's venv (bittensor 10.x + torch), not SubnetCI's own
+
+[subnet]
+# 10 s epochs: the template validator sleeps 5 s after every query round.
+root_hyperparameters = { tempo = 40 }
+
+[[neuron]]
+name = "validator"
+role = "validator"
+stake_tao = 1000
+cwd = "${TEMPLATE_DIR}"
+env = { PYTHONPATH = "${TEMPLATE_DIR}", BT_NO_PARSE_CLI_ARGS = "0" }   # bittensor 10 ignores argv unless told
+command = "{python} {config_dir}/legacy_aliases.py neurons/validator.py --netuid {netuid} --subtensor.network {endpoint} --wallet.name {wallet} --wallet.hotkey {hotkey} --wallet.path {wallet_path} --logging.logging_dir {workdir}/state --logging.debug --neuron.dont_save_events --neuron.axon_off --neuron.epoch_length 20"
+
+[[neuron]]
+name = "miner1"
+role = "miner"
+expect = "rewarded"
+cwd = "${TEMPLATE_DIR}"
+env = { PYTHONPATH = "${TEMPLATE_DIR}", BT_NO_PARSE_CLI_ARGS = "0" }   # bittensor 10 ignores argv unless told
+command = "{python} {config_dir}/legacy_aliases.py neurons/miner.py --netuid {netuid} --subtensor.network {endpoint} --wallet.name {wallet} --wallet.hotkey {hotkey} --wallet.path {wallet_path} --axon.port {port} --axon.external_ip {host} --logging.logging_dir {workdir}/state --logging.debug --neuron.dont_save_events --neuron.epoch_length 20"
+
+[[neuron]]
+name = "miner2"
+role = "miner"
+expect = "rewarded"
+cwd = "${TEMPLATE_DIR}"
+env = { PYTHONPATH = "${TEMPLATE_DIR}", BT_NO_PARSE_CLI_ARGS = "0" }   # bittensor 10 ignores argv unless told
+command = "{python} {config_dir}/legacy_aliases.py neurons/miner.py --netuid {netuid} --subtensor.network {endpoint} --wallet.name {wallet} --wallet.hotkey {hotkey} --wallet.path {wallet_path} --axon.port {port} --axon.external_ip {host} --logging.logging_dir {workdir}/state --logging.debug --neuron.dont_save_events --neuron.epoch_length 20"
+
+[[neuron]]
+name = "offline"      # registered, never started: must earn nothing
+role = "miner"
+expect = "unrewarded"

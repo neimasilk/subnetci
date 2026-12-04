@@ -10,7 +10,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import Config, NeuronSpec
+from .config import Config, ConfigError, NeuronSpec, expand_env
 
 
 def free_port() -> int:
@@ -31,6 +31,18 @@ def advertise_ip() -> str:
     except OSError:
         pass
     return "127.0.0.2"
+
+
+def network_env(endpoint: str) -> dict[str, str]:
+    """Point every SDK generation's default network at the test chain. A neuron whose flags are ignored then lands
+    on the localnet instead of mainnet: bittensor 10.5's Subtensor.setup_config lets the default
+    ``subtensor.network`` ("finney") override an explicit ``--subtensor.chain_endpoint``, which is exactly what a
+    legacy neuron started with only that flag runs into."""
+    return {
+        "BT_SUBTENSOR_NETWORK": endpoint,          # bittensor <= 10 default network
+        "BT_SUBTENSOR_CHAIN_ENDPOINT": endpoint,   # bittensor <= 10 default endpoint
+        "BT_NETWORK": endpoint,                    # bittensor 11
+    }
 
 
 @dataclass
@@ -68,10 +80,22 @@ class Supervisor:
         self.logs_dir = cfg.workdir / "logs"
         self.logs_dir.mkdir(parents=True, exist_ok=True)
 
+    def python_for(self, spec: NeuronSpec) -> str:
+        """{python}: the neuron's own interpreter, else the config default, else the one running SubnetCI.
+        A relative path is taken from the config's directory."""
+        raw = spec.python or self.cfg.python
+        if not raw:
+            return sys.executable
+        p = Path(expand_env(raw).replace("{{", "{").replace("}}", "}")).expanduser()
+        if not p.is_absolute() and len(p.parts) > 1:
+            p = self.cfg.base_dir / p
+        return str(p)
+
     def values(self, spec: NeuronSpec, port: int) -> dict[str, str]:
         return {**self.context, "hotkey": spec.name, "name": spec.name, "role": spec.role, "port": str(port),
                 "host": self.host,
-                "python": sys.executable, "workdir": str(self.cfg.workdir)}
+                "python": self.python_for(spec), "workdir": str(self.cfg.workdir),
+                "config_dir": str(self.cfg.base_dir)}
 
     def start(self, spec: NeuronSpec, block: int | None = None) -> Proc:
         port = free_port()
@@ -80,24 +104,31 @@ class Supervisor:
         if spec.command is None:
             self.log(f"  {spec.name}: registered, not started (offline by design)")
             return proc
-        vals = self.values(spec, port)
         try:
-            proc.argv = [part.format(**vals) for part in spec.command]
+            vals = self.values(spec, port)
+            proc.argv = [expand_env(part).format(**vals) for part in spec.command]
+            extra_env = {k: expand_env(v).format(**vals) for k, v in spec.env.items()}
+            cwd = Path(expand_env(spec.cwd).format(**vals)).expanduser() if spec.cwd else self.cfg.base_dir
         except KeyError as e:
-            raise ValueError(f"{spec.name}: unknown placeholder {e} in command; "
+            raise ValueError(f"{spec.name}: unknown placeholder {e} in command, env or cwd; "
                              f"available: {', '.join('{' + k + '}' for k in sorted(vals))}") from None
+        except ConfigError as e:
+            raise ValueError(f"{spec.name}: {e}") from None
         env = dict(os.environ)
         env.update({f"SUBNETCI_{k.upper()}": v for k, v in vals.items()})
         env["PYTHONUNBUFFERED"] = "1"
-        env.update({k: v.format(**vals) for k, v in spec.env.items()})
-        cwd = Path(spec.cwd).expanduser() if spec.cwd else self.cfg.base_dir
+        env.update(network_env(vals["endpoint"]))
+        env.update(extra_env)
         if not cwd.is_absolute():
             cwd = self.cfg.base_dir / cwd
         logf = open(proc.log_path, "w", encoding="utf-8")
         logf.write(f"# subnetci: {' '.join(proc.argv)}\n# cwd: {cwd}\n")
         logf.flush()
-        proc.popen = subprocess.Popen(proc.argv, cwd=cwd, env=env, stdout=logf, stderr=subprocess.STDOUT,
-                                      start_new_session=True)
+        try:
+            proc.popen = subprocess.Popen(proc.argv, cwd=cwd, env=env, stdout=logf, stderr=subprocess.STDOUT,
+                                          start_new_session=True)
+        finally:
+            logf.close()   # the child holds its own descriptor
         proc.started_at = time.time()
         proc.start_block = block
         self.log(f"  {spec.name}: started pid {proc.popen.pid} (port {port})")

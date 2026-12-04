@@ -118,8 +118,15 @@ rank = ["honest", "offline"]
 stable_rewards = true
 ```
 Placeholders: `{python}` `{endpoint}` `{netuid}` `{wallet}` `{hotkey}` `{wallet_path}` `{port}` `{host}` `{name}`
-`{workdir}`, also exported as `SUBNETCI_*` environment variables. `command` can be any executable, so a subnet pinned
-to an older SDK runs from its own virtualenv (`command = "/path/to/venv/bin/python neurons/miner.py ..."`).
+`{workdir}` `{config_dir}`, also exported as `SUBNETCI_*` environment variables. `command`, `cwd` and `env` values
+also expand `${VAR}` / `${VAR:-default}` from the environment. A subnet pinned to an older SDK runs from its own
+virtualenv: set `python = "${SUBNET_VENV}/bin/python"` under `[run]` (or per neuron) and `{python}` becomes that
+interpreter. Legacy argparse flags are just part of the command (`--subtensor.network {endpoint} --wallet.name
+{wallet} --wallet.hotkey {hotkey} --wallet.path {wallet_path} --axon.port {port} --axon.external_ip {host}`).
+
+Every neuron also gets `BT_SUBTENSOR_NETWORK`, `BT_SUBTENSOR_CHAIN_ENDPOINT` and `BT_NETWORK` set to the test chain, so
+a neuron that ignores its flags lands on the localnet, not mainnet. (bittensor 10.5 lets the default network "finney"
+override `--subtensor.chain_endpoint`; see [examples/subnet-template](examples/subnet-template).)
 
 `{host}` matters: the chain refuses to store `127.0.0.1` as an axon address ("An invalid IP address is passed to the
 serve function"), which is one of the first things a local test of a subnet runs into. SubnetCI hands each neuron the
@@ -147,6 +154,11 @@ miners serve `POST /solve` and publish their endpoint with `ServeAxon`; the vali
 scores correctness and speed, keeps an EMA, and calls `SetWeights`. Miner `--mode` plays honest, slow, wrong, flaky and
 crash miners from one file; validator `--bug` injects an inverted reward or a stall.
 
+[`examples/subnet-template`](examples/subnet-template) runs the archived official subnet template (Axon/Dendrite,
+bittensor 10) unmodified from its own virtualenv, with notes on what it took: bittensor 9 can no longer read this
+runtime's metagraph, and an unpinned `fastapi` silently breaks every v10 Axon (SubnetCI caught that one: the offline
+miner got paid).
+
 ## Changes since the proposal
 - Config is TOML (`subnetci.toml`, read with the standard library), not YAML.
 - The localnet image moved to `ghcr.io/raofoundation/subtensor-localnet`; the old `opentensor/...:devnet-ready` tag does
@@ -158,7 +170,7 @@ crash miners from one file; validator `--bug` injects an inverted reward or a st
 ## Roadmap (to the final submission, 12 Jan)
 - PR comment with an incentive chart and a diff against the base branch's last run.
 - Copycat and sybil scenario helpers; custom assertions in the config.
-- A second, independent subnet as a proof (a public community subnet, run from its own virtualenv).
+- A production community subnet as a proof (the official template already runs from its own virtualenv).
 - Commit-reveal runs (drand on a localnet) and multiple incentive mechanisms.
 
 ## Development

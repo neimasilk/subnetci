@@ -1,0 +1,3 @@
+2026-12-05 03:09:27.379 |  ERROR   | bittensor:dendrite.py:261 | ContentTypeError#fca638ad-92e3-4d7c-8060-2aff00e53e3a: 500, message='Attempt to decode JSON with unexpected mimetype: text/plain; charset=utf-8', url='http://192.168.200.103:41729/Dummy'
+2026-12-05 03:09:27.388 |  ERROR   | bittensor:dendrite.py:261 | ContentTypeError#9df07bfe-c194-46a6-a006-d0bb24e822d8: 500, message='Attempt to decode JSON with unexpected mimetype: text/plain; charset=utf-8', url='http://192.168.200.103:40453/Dummy'
+2026-12-05 03:09:32.457 | WARNING  | bittensor:weight_utils.py:181 | No non-zero weights returning all ones.

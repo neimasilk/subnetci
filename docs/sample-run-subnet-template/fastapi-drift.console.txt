@@ -1,0 +1,49 @@
+[   1.4s] localnet container subnetci-9944 started; waiting for blocks on ws://127.0.0.1:9944
+[  41.6s] chain is live at block 2
+[  49.5s] registering subnet...
+[  51.0s] subnet registered: netuid 2
+[  68.3s]   validator validator        uid 1
+[  71.1s]   miner     miner1           uid 2
+[  73.6s]   miner     miner2           uid 3
+[  76.3s]   miner     offline          uid 4
+[  79.8s] bootstrap done in 80s: netuid 2, tempo 40
+[  79.8s] starting neurons...
+[  79.8s]   validator: started pid 14299 (port 59501)
+[  79.8s]   miner1: started pid 14300 (port 40453)
+[  79.8s]   miner2: started pid 14301 (port 41729)
+[  79.8s]   offline: registered, not started (offline by design)
+[ 121.5s] warm-up over at block 255; observing 6 epochs
+[ 133.6s]   epoch 1/6 at block 295: validator=0.000/d1.00 miner1=0.250 miner2=0.250 offline=0.250
+[ 146.6s]   epoch 2/6 at block 335: validator=0.000/d1.00 miner1=0.250 miner2=0.250 offline=0.250
+[ 158.9s]   epoch 3/6 at block 375: validator=0.000/d1.00 miner1=0.250 miner2=0.250 offline=0.250
+[ 171.1s]   epoch 4/6 at block 415: validator=0.000/d1.00 miner1=0.250 miner2=0.250 offline=0.250
+[ 184.1s]   epoch 5/6 at block 455: validator=0.000/d1.00 miner1=0.250 miner2=0.250 offline=0.250
+[ 196.3s]   epoch 6/6 at block 495: validator=0.000/d1.00 miner1=0.250 miner2=0.250 offline=0.250
+
+## SubnetCI: FAILED
+
+netuid 2 on `ghcr.io/raofoundation/subtensor-localnet:mainnet` · tempo 40 · observed blocks 255–495 (11 epochs) · 196s
+
+| invariant | result | summary |
+| --- | --- | --- |
+| `no_crashes` | pass | all 3 started neurons were still running at the end |
+| `validators_set_weights` | pass | every running validator kept setting weights |
+| `validator_permits` | pass | every staked validator holds a permit |
+| `expectations` | **FAIL** | 1 expectation(s) violated: offline |
+| `emission_flows` | pass | miners share incentive 0.7500 |
+
+| neuron | role | uid | status | expect | incentive | dividends | permit |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| validator | validator | 1 | running | any | 0.0000 | 1.0000 | yes |
+| miner1 | miner | 2 | running | rewarded | 0.2500 | 0.0000 | no |
+| miner2 | miner | 3 | running | rewarded | 0.2500 | 0.0000 | no |
+| offline | miner | 4 | offline (by design) | unrewarded | 0.2500 | 0.0000 | no |
+
+### Failures
+- **expectations**: 1 expectation(s) violated: offline
+  miner1: rewarded, incentive 0.249989
+  miner2: rewarded, incentive 0.249989
+  offline expected to earn nothing, final incentive 0.249989
+
+reports: /root/sci-out/tpl-v10-c/report.md, /root/sci-out/tpl-v10-c/report.json, /root/sci-out/tpl-v10-c/junit.xml
+exit code: 1

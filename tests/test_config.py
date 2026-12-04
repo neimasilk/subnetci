@@ -1,7 +1,12 @@
+import os
+import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from subnetci.config import DEFAULT_ROOT_HYPERPARAMETERS, ConfigError, load, parse
+from subnetci.config import DEFAULT_ROOT_HYPERPARAMETERS, ConfigError, expand_env, load, parse
+from subnetci.supervisor import Supervisor
 from subnetci.report import build, junit, markdown
 from subnetci.invariants import Result, RunData
 from subnetci.observer import Snapshot
@@ -59,6 +64,70 @@ class ConfigTests(unittest.TestCase):
             self.assertTrue(cfg.workdir.is_absolute())
         healthy = load(ROOT / "examples" / "sum-subnet" / "subnetci.toml")
         self.assertIsNone(healthy.neuron("offline").command)
+        tpl = load(ROOT / "examples" / "subnet-template" / "subnetci.toml")
+        self.assertEqual(tpl.python, "${TEMPLATE_PYTHON}")      # expanded at start, not at load
+        self.assertEqual(tpl.neuron("miner1").cwd, "${TEMPLATE_DIR}")
+
+    def test_python_override(self):
+        data = base(run={"python": "/venv/bin/python"})
+        data["neuron"][1]["python"] = "/other/bin/python"
+        cfg = parse(data, Path("/tmp/x.toml"))
+        self.assertEqual(cfg.python, "/venv/bin/python")
+        self.assertIsNone(cfg.neuron("v").python)
+        self.assertEqual(cfg.neuron("m").python, "/other/bin/python")
+
+
+class ExpandEnvTests(unittest.TestCase):
+    def test_expand(self):
+        env = {"A": "/x/y", "B": "", "C": "{odd}"}
+        self.assertEqual(expand_env("${A}/bin/python", env), "/x/y/bin/python")
+        self.assertEqual(expand_env("${B:-fallback} ${MISSING:-}", env), "fallback ")
+        self.assertEqual(expand_env("$A {python} ${C}", env), "$A {python} {{odd}}")   # bare $A untouched
+        with self.assertRaises(ConfigError):
+            expand_env("${MISSING}", env)
+
+
+class SupervisorStartTests(unittest.TestCase):
+    """Start real (trivial) processes: placeholders, ${VAR}, per-neuron python, cwd."""
+
+    def test_command_env_python_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "sub").mkdir()
+            data = base(run={"workdir": str(tmp / "work")})
+            data["neuron"][0]["command"] = ("{python} -c \"import os,sys; print(sys.executable, os.getcwd(), "
+                                            "os.environ['MARK'], os.environ['BT_SUBTENSOR_NETWORK'], os.environ['BT_NETWORK'], "
+                                            "sys.argv[1:])\" {config_dir} ${SCI_TEST_ARG}")
+            data["neuron"][0]["cwd"] = "${SCI_TEST_DIR}"
+            data["neuron"][0]["env"] = {"MARK": "${SCI_TEST_ARG}-{name}"}
+            data["neuron"][0]["python"] = "${SCI_TEST_PY}"
+            cfg = parse(data, tmp / "subnetci.toml")
+            cfg.workdir = tmp / "work"
+            env = {"SCI_TEST_ARG": "hello", "SCI_TEST_DIR": str(tmp / "sub"), "SCI_TEST_PY": sys.executable}
+            with mock.patch.dict(os.environ, env):
+                sup = Supervisor(cfg, {"endpoint": "ws://x", "netuid": "2", "wallet": "w", "wallet_path": "/w"},
+                                 log=lambda *a: None)
+                proc = sup.start(cfg.neuron("v"))
+                proc.popen.wait(timeout=30)
+            out = proc.log_path.read_text(encoding="utf-8")
+            self.assertEqual(proc.popen.returncode, 0, out)
+            self.assertIn("hello-v", out)
+            self.assertIn("ws://x ws://x", out)               # localnet forced as every SDK's default
+            self.assertIn(str(tmp), out)                       # {config_dir}
+            self.assertIn(os.path.realpath(tmp / "sub"), out)          # cwd from ${SCI_TEST_DIR}
+            self.assertEqual(proc.argv[0], sys.executable)
+
+    def test_unset_variable_is_a_clear_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = base()
+            data["neuron"][0]["command"] = "${SCI_SURELY_UNSET_VAR}/bin/python v.py"
+            cfg = parse(data, Path(tmp) / "subnetci.toml")
+            cfg.workdir = Path(tmp) / "work"
+            os.environ.pop("SCI_SURELY_UNSET_VAR", None)
+            sup = Supervisor(cfg, {"endpoint": "ws://x", "netuid": "2", "wallet": "w", "wallet_path": "/w"},
+                             log=lambda *a: None)
+            with self.assertRaisesRegex(ValueError, "SCI_SURELY_UNSET_VAR"):
+                sup.start(cfg.neuron("v"))
 
 
 class ReportTests(unittest.TestCase):
