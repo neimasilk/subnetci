@@ -1,5 +1,9 @@
 # SubnetCI: run your real subnet on a throwaway chain, and fail the build when it pays the wrong miners
 
+[![ci](https://github.com/neimasilk/subnetci/actions/workflows/ci.yml/badge.svg)](https://github.com/neimasilk/subnetci/actions/workflows/ci.yml)
+(every push runs the example subnet on a real localnet in GitHub Actions: the healthy config must pass, the buggy one
+must fail for the right reasons)
+
 SubnetCI boots a fast-block Bittensor localnet in Docker, registers a subnet and its neurons, starts **your own**
 miner and validator processes against it, watches the chain every block, and checks invariants: did every validator
 keep setting weights, did the honest miners get paid, did the bad ones get nothing, did anything crash. You get a
