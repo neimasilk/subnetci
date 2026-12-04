@@ -1,0 +1,44 @@
+# The same subnet with an inverted comparison in the validator's reward function (validator.py --bug reward-wrong).
+# SubnetCI should FAIL this run: the wrong miner gets paid and the honest one does not.
+#   subnetci run -c examples/sum-subnet/subnetci.buggy.toml
+
+[chain]
+image = "ghcr.io/raofoundation/subtensor-localnet:mainnet"
+port = 9944
+
+[run]
+epochs = 6
+warmup_epochs = 3
+warmup_s = 15
+timeout_s = 600
+
+[subnet]
+# Localnet blocks are 0.25 s; tempo 20 gives a 5 s epoch, room for a validator round on a slow CI runner.
+root_hyperparameters = { tempo = 20 }
+workdir = ".subnetci-buggy"
+
+[[neuron]]
+name = "validator"
+role = "validator"
+stake_tao = 1000
+command = "{python} validator.py --bug reward-wrong --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path}"
+
+[[neuron]]
+name = "honest"
+role = "miner"
+expect = "rewarded"
+command = "{python} miner.py --mode honest --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path} --port {port} --host {host}"
+
+[[neuron]]
+name = "wrong"
+role = "miner"
+expect = "unrewarded"
+command = "{python} miner.py --mode wrong --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path} --port {port} --host {host}"
+
+[[neuron]]
+name = "crashy"       # a miner that dies after three requests: no_crashes must name it
+role = "miner"
+command = "{python} miner.py --mode crash --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path} --port {port} --host {host}"
+
+[invariants]
+rank = ["honest", "wrong"]

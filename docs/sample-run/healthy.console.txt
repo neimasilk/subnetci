@@ -1,0 +1,48 @@
+[   1.6s] localnet container subnetci-9944 started; waiting for blocks on ws://127.0.0.1:9944
+[  35.2s] chain is live at block 3
+[  44.4s] registering subnet...
+[  47.2s] subnet registered: netuid 2
+[  67.1s]   validator validator        uid 1
+[  69.7s]   miner     honest           uid 2
+[  72.4s]   miner     slow             uid 3
+[  75.2s]   miner     wrong            uid 4
+[  77.7s]   miner     offline          uid 5
+[  80.5s] bootstrap done in 80s: netuid 2, tempo 20
+[  80.5s] starting neurons...
+[  80.5s]   validator: started pid 1898 (port 47551)
+[  80.5s]   honest: started pid 1899 (port 51057)
+[  80.5s]   slow: started pid 1900 (port 43067)
+[  80.5s]   wrong: started pid 1901 (port 57891)
+[  80.5s]   offline: registered, not started (offline by design)
+[ 101.3s] warm-up over at block 214; observing 6 epochs
+[ 107.5s]   epoch 1/6 at block 234: validator=0.000/d1.00 honest=0.541 slow=0.459 wrong=0.000 offline=0.000
+[ 113.8s]   epoch 2/6 at block 254: validator=0.000/d1.00 honest=0.541 slow=0.459 wrong=0.000 offline=0.000
+[ 119.8s]   epoch 3/6 at block 274: validator=0.000/d1.00 honest=0.541 slow=0.459 wrong=0.000 offline=0.000
+[ 126.0s]   epoch 4/6 at block 294: validator=0.000/d1.00 honest=0.540 slow=0.459 wrong=0.000 offline=0.000
+[ 133.3s]   epoch 5/6 at block 314: validator=0.000/d1.00 honest=0.540 slow=0.459 wrong=0.000 offline=0.000
+[ 139.5s]   epoch 6/6 at block 334: validator=0.000/d1.00 honest=0.541 slow=0.459 wrong=0.000 offline=0.000
+
+## SubnetCI: PASSED
+
+netuid 2 on `ghcr.io/raofoundation/subtensor-localnet:mainnet` · tempo 20 · observed blocks 214–334 (11 epochs) · 140s
+
+| invariant | result | summary |
+| --- | --- | --- |
+| `no_crashes` | pass | all 4 started neurons were still running at the end |
+| `validators_set_weights` | pass | every running validator kept setting weights |
+| `validator_permits` | pass | every staked validator holds a permit |
+| `expectations` | pass | all 4 expectations held |
+| `emission_flows` | pass | miners share incentive 1.0000 |
+| `rank` | pass | incentive order as declared |
+| `stable_rewards` | pass | rewards stable across 7 epochs |
+
+| neuron | role | uid | status | expect | incentive | dividends | permit |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| validator | validator | 1 | running | any | 0.0000 | 1.0000 | yes |
+| honest | miner | 2 | running | rewarded | 0.5405 | 0.0000 | no |
+| slow | miner | 3 | running | rewarded | 0.4594 | 0.0000 | no |
+| wrong | miner | 4 | running | unrewarded | 0.0000 | 0.0000 | no |
+| offline | miner | 5 | offline (by design) | unrewarded | 0.0000 | 0.0000 | no |
+
+reports: /root/sci-run/report.md, /root/sci-run/report.json, /root/sci-run/junit.xml
+(exit code 0)

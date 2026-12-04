@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "subnetci"
+version = "0.1.0"
+description = "Integration tests for Bittensor subnets: real miners and validators on a throwaway localnet, checked against invariants"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Mukhlis Amien" }]
+dependencies = ["bittensor>=11"]
+keywords = ["bittensor", "subnet", "testing", "ci", "localnet"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/neimasilk/subnetci"
+
+[project.scripts]
+subnetci = "subnetci.cli:main"
+
+[tool.setuptools]
+packages = ["subnetci"]

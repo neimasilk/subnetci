@@ -1,85 +1,164 @@
-# SubnetCI — every pull request runs your real subnet on a local chain
+# SubnetCI: run your real subnet on a throwaway chain, and fail the build when it pays the wrong miners
 
-> **Status: proposal stage** (Checkpoint #1, 2026 Bittensor Global Hackathon, Track 2). The prototype lands in this
-> repository during the core building sprint (Checkpoint #2, by 22 Dec 2026).
+SubnetCI boots a fast-block Bittensor localnet in Docker, registers a subnet and its neurons, starts **your own**
+miner and validator processes against it, watches the chain every block, and checks invariants: did every validator
+keep setting weights, did the honest miners get paid, did the bad ones get nothing, did anything crash. You get a
+Markdown report, JSON, JUnit XML, and an exit code for CI.
 
-**Track:** 2 — Developer Tools & Infrastructure
-**Team:** solo builder (Indonesia), AI-assisted development (disclosed)
+> **Status: working prototype** (2026 Bittensor Global Hackathon, Track 2: Developer Tools). Tested end to end on the
+> `ghcr.io/raofoundation/subtensor-localnet:mainnet` image with the `bittensor` 11.3 SDK. The
+> [original proposal](docs/PROPOSAL.md) is kept for reference.
 
-## Problem
-Bittensor subnet teams cannot cheaply answer the most important question about a change: *does the subnet still work, and
-does it still pay the right miners?* Unit tests mock the chain, the dendrite and the metagraph, so they miss the bugs that
-matter: a validator that silently stops setting weights, a reward change that pays a lazy or copying miner, a timeout that
-zeroes honest miners, an SDK upgrade that breaks registration. Teams discover these on testnet or mainnet, where every mistake
-costs emissions and reputation.
+```
+$ subnetci run -c examples/sum-subnet/subnetci.buggy.toml
+...
+## SubnetCI: FAILED
+| invariant | result | summary |
+| --- | --- | --- |
+| `no_crashes` | **FAIL** | 1 neuron(s) exited: crashy |
+| `validators_set_weights` | pass | every running validator kept setting weights |
+| `validator_permits` | pass | every staked validator holds a permit |
+| `expectations` | **FAIL** | 2 expectation(s) violated: honest, wrong |
+| `emission_flows` | pass | miners share incentive 1.0000 |
+| `rank` | **FAIL** | incentive order broken: honest !> wrong |
+```
+That run is the example subnet with one inverted comparison in the validator's reward function. Unit tests with a
+mocked metagraph would not see it; on a real chain the wrong miner ends up with 100% of the incentive, and SubnetCI says
+so in two minutes. Full output: [docs/sample-run/](docs/sample-run/).
 
-The plumbing to do better exists but every team rebuilds it by hand. A GitHub code search for the official
-`subtensor-localnet` image returns dozens of hand-written `docker-compose` files and one-off workflows (Basilica, RedTeam,
-Minotaur, bittensor-church templates, the subtensor repo itself), each wiring wallets, subnet registration, `start-call`,
-miners and validators differently. There is no reusable, drop-in end-to-end test harness for subnets.
+## Why
+Subnet teams cannot cheaply answer the question that matters about a change: *does the subnet still work, and does it
+still pay the right miners?* Mocked tests miss the bugs that cost emissions: a validator that silently stops setting
+weights, a scoring change that pays a lazy or wrong miner, a timeout that zeroes honest miners, an SDK upgrade that
+breaks registration. Every team that does test end to end hand-writes its own docker-compose, wallet scripts and
+`start_call` dance. SubnetCI is that layer, reusable.
 
-## Solution
-SubnetCI is a CLI plus a reusable GitHub Action that, on every pull request:
+## Quick start
+Requirements: Docker, Python 3.11+, and the `bittensor` SDK (v11).
+```bash
+pip install git+https://github.com/neimasilk/subnetci
+cd examples/sum-subnet
+subnetci run                       # healthy subnet: every invariant passes, exit code 0
+subnetci run -c subnetci.buggy.toml   # inverted reward + crashing miner: exit code 1, report says why
+```
+The first run pulls the localnet image. A run takes about two minutes: ~40 s for the chain to boot, ~50 s of setup,
+then the observed epochs (tempo 10 at 0.25 s blocks).
 
-1. boots the official fast-block `subtensor-localnet` chain in Docker;
-2. creates owner, validator and miner wallets, registers the subnet, starts emissions and registers the neurons;
-3. launches the repository's **real** miner and validator processes (any subnet built on the standard template layout, or
-   configured with a short `subnetci.yaml`);
-4. runs N tempos, optionally with **scenario miners** next to the honest ones (offline, slow, garbage output, copycat that
-   replays another miner's answers, sybil clones);
-5. reads the metagraph back from the chain and checks **invariants**: the validator set weights within the expected window;
-   every honest miner earns non-zero incentive; scenario miners earn less than honest ones; no process crashed; epoch timing
-   stays within budget;
-6. posts a **PR comment** with a pass/fail table, an incentive-per-miner chart and the diff against the base branch
-   ("this PR moves 18% of incentive from honest miners to the copycat").
+In your own repository: `subnetci init` writes a starter `subnetci.toml`, `subnetci check` validates it, `subnetci run`
+runs it.
 
-## Technical architecture
-SubnetCI is a Python package (`pip install subnetci`, CLI `subnetci run`) plus a composite GitHub Action that wraps it.
+## What a run does
+1. **Chain manager** starts the localnet container and waits for blocks (or attaches to `--endpoint ws://...`).
+2. **Bootstrapper** (SDK v11 intents, signed by the localnet's //Alice dev account; never real keys):
+   - sudo-sets CI-friendly root parameters: no admin freeze window, no weight rate limit, stake threshold 0, registration
+     limits lifted, no serving rate limit;
+   - registers the subnet, calls `start_call`, turns commit-reveal off (owner hyperparameter);
+   - creates one hotkey per neuron, burned-registers each, and stakes the validators so they earn a permit;
+   - retries the transient failures a fast-block chain produces (stale era, nonce races) and records every step in
+     `bootstrap.json`.
+3. **Process supervisor** starts each neuron's `command` with its wallet, endpoint, netuid and a free port, captures its
+   log, and notices exits. A neuron without a command is registered but never started: an "offline" miner.
+4. **Observer** reads the metagraph every block (incentive, dividends, emission, permits, `last_update`, axons) and the
+   weight matrix every epoch, into `timeline.jsonl`.
+5. **Invariant engine** checks the timeline after a warm-up period.
+6. **Reporters** write `report.md`, `report.json`, `junit.xml`.
 
-- **Chain manager:** starts `ghcr.io/opentensor/subtensor-localnet` (fast blocks, about 0.3 s per block in our spike, so a
-  10-block tempo runs in seconds), waits for block production over RPC, tears it down afterwards.
-- **Bootstrapper:** derives owner, validator and miner wallets from deterministic dev seeds, funds them from the localnet
-  sudo account, registers the subnet, calls `start_call`, sets CI-friendly hyperparameters (short tempo, no weight rate limit,
-  immunity period), burned-registers the neurons and stakes the validators so they get a validator permit.
-- **Process supervisor:** launches the repository's own miner and validator entrypoints, each in its own virtualenv with the
-  subnet's pinned `bittensor` version, with templated arguments (`--netuid`, `--subtensor.chain_endpoint`, `--wallet.*`,
-  `--axon.port`); captures logs and exit codes.
-- **Scenario miners:** wrappers around the honest miner that change its behaviour at the response boundary: offline (never
-  serves), slow (adds latency past the validator timeout), garbage (randomised payload of the right type), copycat (relays
-  another miner's answers), sybil (N registered clones of one miner). Subnets can add custom scenarios as small Python hooks.
-- **Observer:** reads the metagraph every block (weights and `last_update`, incentive, dividends, emission, trust) and keeps a
-  time series per UID.
-- **Invariant engine:** built-in checks plus user assertions in `subnetci.yaml`
-  (for example `incentive.honest > 2 * incentive.copycat`).
-- **Reporters:** terminal table, JSON, JUnit XML, Markdown PR comment with an SVG chart; the Action compares against the result
-  stored for the base branch and comments on the PR.
+## Invariants
+| name | default | fails when |
+| --- | --- | --- |
+| `no_crashes` | on | a started neuron exits during the run (the report includes its last log lines) |
+| `validators_set_weights` | on | a running validator goes more than `max_gap_epochs` (default 2) epochs without a weight set the chain accepted |
+| `validator_permits` | on | a staked validator has no validator permit at the end |
+| `expectations` | on | a neuron with `expect = "rewarded"` ends with zero incentive, or one with `expect = "unrewarded"` earns any |
+| `emission_flows` | on | no miner earned anything |
+| `rank` | when listed | final incentive is not strictly decreasing along `rank = ["best", "next", ...]` |
+| `stable_rewards` | off | a rewarded neuron drops back to zero incentive in a later epoch (flapping scores) |
 
-## Bittensor integration plan
-- Runs the **real chain**: official localnet image, so Yuma Consensus, emissions, registration and weight-setting rules are
-  computed by subtensor itself, not re-implemented.
-- Uses the **official SDK and btcli** for every extrinsic (subnet registration, `start_call`, burned registration, staking,
-  sudo hyperparameter updates) and for metagraph reads.
-- First target: the **official subnet template**, then one public community subnet as a second proof.
-- Later: commit-reveal weights, multiple incentive mechanisms per subnet, child hotkeys, and an optional testnet smoke mode
-  that runs the same invariants against already-registered testnet UIDs.
+Turn a default off with `no_crashes = false`; tune with a table, e.g. `validators_set_weights = { max_gap_epochs = 3 }`.
 
-Spike status (4 Dec): the localnet image boots in Docker in under a minute and produces blocks; the current SDK and btcli are
-installed and a deterministic owner wallet is derived. Next: subnet registration and the template miner and validator.
+## Config
+```toml
+[chain]
+image = "ghcr.io/raofoundation/subtensor-localnet:mainnet"
+port = 9944
 
-## Why it matters (judging fit)
-- **Practical utility:** catches the regressions that cost real emissions, before merge, in minutes, for free on GitHub runners.
-- **Reliability:** runs the real code against a real chain, not a re-implementation of Yuma or a mocked metagraph.
-- **Ease of adoption:** three lines of workflow YAML for template-based subnets; a small config file for everything else.
-- **Interoperability:** official localnet image, official Python SDK, btcli; outputs JUnit XML and JSON for any CI system.
-- **Differentiation:** existing projects either simulate incentive math offline or hand-roll one subnet's compose file.
-  SubnetCI is the reusable layer between them, and its scenario miners make incentive regressions visible in code review.
+[run]
+epochs = 6          # observed after warm-up
+warmup_epochs = 3
+warmup_s = 15
+timeout_s = 600
 
-## Initial roadmap
-- **Checkpoint #2 (by 22 Dec):** CLI runs the official subnet template end-to-end on localnet; honest + offline + garbage
-  scenario miners; invariant report in the terminal and as JSON.
-- **Final (by 12 Jan):** reusable GitHub Action with PR comment and base-branch diff; copycat and sybil scenarios; config file
-  for non-template subnets; demo on the official template and one public community subnet; docs and quick start.
+[subnet]
+hyperparameters = { immunity_period = 100 }            # owner-settable, via SetHyperparameter
+root_hyperparameters = { weights_set_rate_limit = 0 }  # root-only, via sudo (AdminUtils.sudo_set_<name>)
 
-## Deliverables
-Open-source repository (MIT), quick start, example workflow, demo video, short pitch on adoption (template maintainers,
-subnet teams, incubators that review subnets before launch).
+[[neuron]]
+name = "validator"
+role = "validator"
+stake_tao = 1000
+command = "{python} validator.py --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path}"
+
+[[neuron]]
+name = "honest"
+role = "miner"
+expect = "rewarded"
+command = "{python} miner.py --port {port} --host {host} ..."
+
+[[neuron]]
+name = "offline"     # registered, never started
+role = "miner"
+expect = "unrewarded"
+
+[invariants]
+rank = ["honest", "offline"]
+stable_rewards = true
+```
+Placeholders: `{python}` `{endpoint}` `{netuid}` `{wallet}` `{hotkey}` `{wallet_path}` `{port}` `{host}` `{name}`
+`{workdir}`, also exported as `SUBNETCI_*` environment variables. `command` can be any executable, so a subnet pinned
+to an older SDK runs from its own virtualenv (`command = "/path/to/venv/bin/python neurons/miner.py ..."`).
+
+`{host}` matters: the chain refuses to store `127.0.0.1` as an axon address ("An invalid IP address is passed to the
+serve function"), which is one of the first things a local test of a subnet runs into. SubnetCI hands each neuron the
+machine's primary non-loopback address to publish instead.
+
+## In CI
+The repository ships a composite action. In a subnet repository:
+```yaml
+jobs:
+  subnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: neimasilk/subnetci@main
+        with:
+          config: subnetci.toml
+```
+It installs SubnetCI, runs the config, appends `report.md` to the job summary, uploads the reports and logs as an
+artifact, and fails the job when an invariant fails. This repository's own [workflow](.github/workflows/ci.yml) runs the
+unit tests and both example configs on a real localnet on every push.
+
+## The example subnet
+[`examples/sum-subnet`](examples/sum-subnet) is a tiny subnet written against SDK v11, small enough to read in a minute:
+miners serve `POST /solve` and publish their endpoint with `ServeAxon`; the validator sends random numbers each epoch,
+scores correctness and speed, keeps an EMA, and calls `SetWeights`. Miner `--mode` plays honest, slow, wrong, flaky and
+crash miners from one file; validator `--bug` injects an inverted reward or a stall.
+
+## Changes since the proposal
+- Config is TOML (`subnetci.toml`, read with the standard library), not YAML.
+- The localnet image moved to `ghcr.io/raofoundation/subtensor-localnet`; the old `opentensor/...:devnet-ready` tag does
+  not work with SDK 11.
+- SDK 11 has no Axon/Dendrite classes, so "scenario miners" are not wrappers around a template miner; they are ordinary
+  neurons with an expectation, and any subnet can declare its own (the example ships five modes).
+- Bootstrap uses SDK intents and the Sudo pallet directly instead of shelling out to `btcli`.
+
+## Roadmap (to the final submission, 12 Jan)
+- PR comment with an incentive chart and a diff against the base branch's last run.
+- Copycat and sybil scenario helpers; custom assertions in the config.
+- A second, independent subnet as a proof (a public community subnet, run from its own virtualenv).
+- Commit-reveal runs (drand on a localnet) and multiple incentive mechanisms.
+
+## Development
+```bash
+python -m unittest discover -s tests -t .    # no chain needed
+```
+MIT licensed. Built by a solo developer in Indonesia with AI assistance (disclosed).

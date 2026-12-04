@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="subnetci" tests="6" failures="3" skipped="0">
+  <testcase classname="subnetci" name="no_crashes"><failure message="1 neuron(s) exited: crashy">crashy exited with code 3 at block 153
+  last log lines:
+    # subnetci: /root/sci-venv/bin/python miner.py --mode crash --endpoint ws://127.0.0.1:9944 --netuid 2 --wallet subnetci-owner --hotkey crashy --wallet-path /root/sci-run/wallets --port 51053 --host 10.0.0.5
+    # cwd: /mnt/d/subnetci/examples/sum-subnet
+    serve_axon 10.0.0.5:51053: success=True Success
+    miner (crash) listening on 51053
+    request 1: 8 numbers -&gt; -1477
+    request 2: 8 numbers -&gt; 2320
+    request 3: 8 numbers -&gt; -1987
+    crash mode: exiting</failure></testcase>
+  <testcase classname="subnetci" name="validators_set_weights"></testcase>
+  <testcase classname="subnetci" name="validator_permits"></testcase>
+  <testcase classname="subnetci" name="expectations"><failure message="2 expectation(s) violated: honest, wrong">honest expected to be rewarded, final incentive 0.000000
+wrong expected to earn nothing, final incentive 1.000000</failure></testcase>
+  <testcase classname="subnetci" name="emission_flows"></testcase>
+  <testcase classname="subnetci" name="rank"><failure message="incentive order broken: honest !&gt; wrong">honest (0.0000) &gt; wrong (1.0000)</failure></testcase>
+</testsuite>

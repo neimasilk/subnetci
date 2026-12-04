@@ -1,5 +1,8 @@
-__pycache__/
 *.egg-info/
-.venv/
+.subnetci-*/
 .subnetci/
+.venv/
+__pycache__/
+build/
+dist/
 wallets/

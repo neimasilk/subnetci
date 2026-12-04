@@ -1,0 +1,50 @@
+# A healthy subnet: one validator, four kinds of miner. Every invariant should pass.
+#   subnetci run -c examples/sum-subnet/subnetci.toml
+
+[chain]
+image = "ghcr.io/raofoundation/subtensor-localnet:mainnet"
+port = 9944
+
+[run]
+epochs = 6
+warmup_epochs = 3
+warmup_s = 15
+timeout_s = 600
+
+[subnet]
+# Localnet blocks are 0.25 s; tempo 20 gives a 5 s epoch, room for a validator round on a slow CI runner.
+root_hyperparameters = { tempo = 20 }
+
+[[neuron]]
+name = "validator"
+role = "validator"
+stake_tao = 1000
+command = "{python} validator.py --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path}"
+
+[[neuron]]
+name = "honest"
+role = "miner"
+expect = "rewarded"
+command = "{python} miner.py --mode honest --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path} --port {port} --host {host}"
+
+[[neuron]]
+name = "slow"
+role = "miner"
+expect = "rewarded"
+command = "{python} miner.py --mode slow --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path} --port {port} --host {host}"
+
+[[neuron]]
+name = "wrong"
+role = "miner"
+expect = "unrewarded"
+command = "{python} miner.py --mode wrong --endpoint {endpoint} --netuid {netuid} --wallet {wallet} --hotkey {hotkey} --wallet-path {wallet_path} --port {port} --host {host}"
+
+[[neuron]]
+name = "offline"      # registered on chain, never started: must earn nothing
+role = "miner"
+expect = "unrewarded"
+
+[invariants]
+validators_set_weights = { max_gap_epochs = 2 }
+rank = ["honest", "slow", "wrong"]
+stable_rewards = true

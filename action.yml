@@ -1,0 +1,54 @@
+name: SubnetCI
+description: Run a Bittensor subnet's miners and validators on a throwaway localnet and check incentive invariants
+branding:
+  icon: check-circle
+  color: blue
+inputs:
+  config:
+    description: Path to subnetci.toml
+    default: subnetci.toml
+  python-version:
+    description: Python used to install and run SubnetCI
+    default: "3.12"
+  workdir:
+    description: Where wallets, logs and reports are written
+    default: .subnetci
+  args:
+    description: Extra arguments for `subnetci run` (e.g. --epochs 10)
+    default: ""
+outputs:
+  passed:
+    description: "true when every invariant held"
+    value: ${{ steps.run.outputs.passed }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install SubnetCI
+      shell: bash
+      run: python -m pip install --quiet "${{ github.action_path }}"
+    - name: Run SubnetCI
+      id: run
+      shell: bash
+      run: |
+        set +e
+        subnetci run -c "${{ inputs.config }}" --workdir "${{ inputs.workdir }}" ${{ inputs.args }}
+        code=$?
+        if [ -f "${{ inputs.workdir }}/report.md" ]; then cat "${{ inputs.workdir }}/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ $code -eq 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; else echo "passed=false" >> "$GITHUB_OUTPUT"; fi
+        exit $code
+    - name: Upload reports and logs
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: subnetci-${{ github.job }}
+        path: |
+          ${{ inputs.workdir }}/report.*
+          ${{ inputs.workdir }}/junit.xml
+          ${{ inputs.workdir }}/bootstrap.json
+          ${{ inputs.workdir }}/timeline.jsonl
+          ${{ inputs.workdir }}/logs/
+          ${{ inputs.workdir }}/chain.log
+        if-no-files-found: ignore
