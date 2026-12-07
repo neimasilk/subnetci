@@ -43,7 +43,8 @@ def build(run: RunData, results: list[Result], meta: dict[str, Any]) -> dict[str
         "neurons": neuron_rows(run),
         "invariants": [asdict(r) for r in results],
         "blocks": {"observe_from": run.observe_from_block, "end": run.end_block, "tempo": run.tempo,
-                   "snapshots": len(run.snapshots), "epochs_with_weights": len(run.weights)},
+                   "snapshots": len(run.snapshots), "epochs_observed": run.epochs_observed,
+                   "weight_snapshots": len(run.weights)},
         "final_weights": run.weights[-1].rows if run.weights else {},
     }
 
@@ -54,7 +55,7 @@ def markdown(report: dict[str, Any]) -> str:
     out = [f"## SubnetCI: {'PASSED' if ok else 'FAILED'}", ""]
     b = report["blocks"]
     out.append(f"netuid {m.get('netuid')} on `{m.get('image', m.get('endpoint'))}` · tempo {b['tempo']} · observed "
-               f"blocks {b['observe_from']}–{b['end']} ({b['epochs_with_weights']} epochs) · "
+               f"blocks {b['observe_from']}–{b['end']} ({b['epochs_observed']} epochs after warm-up) · "
                f"{m.get('duration_s', 0):.0f}s")
     out += ["", "| invariant | result | summary |", "| --- | --- | --- |"]
     for r in report["invariants"]:

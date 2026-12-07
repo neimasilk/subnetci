@@ -54,6 +54,12 @@ class InvariantTests(unittest.TestCase):
         self.assertEqual(set(res), {"no_crashes", "validators_set_weights", "validator_permits", "expectations",
                                     "emission_flows", "rank", "stable_rewards"})
 
+    def test_epochs_observed_excludes_warm_up(self):
+        run = run_data(timeline(HEALTHY))            # blocks 100..160, tempo 10
+        self.assertEqual(run.epochs_observed, 6)
+        run.observe_from_block = 130                  # warm-up snapshots before 130 must not count
+        self.assertEqual(run.epochs_observed, 3)
+
     def test_inverted_reward_is_caught(self):
         res = self.results(run_data(timeline({"honest": 0.0, "slow": 0.0, "wrong": 1.0, "offline": 0.0})))
         self.assertFalse(res["expectations"].ok)

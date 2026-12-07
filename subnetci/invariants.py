@@ -41,6 +41,12 @@ class RunData:
     def end_block(self) -> int:
         return self.snapshots[-1].block if self.snapshots else 0
 
+    @property
+    def epochs_observed(self) -> int:
+        """Epoch boundaries the chain crossed after warm-up (warm-up snapshots are not counted)."""
+        return len({s.last_epoch_block for s in self.snapshots
+                    if s.block >= self.observe_from_block and s.last_epoch_block > self.observe_from_block})
+
     def spec(self, name: str) -> NeuronSpec:
         for s in self.specs:
             if s.name == name:
